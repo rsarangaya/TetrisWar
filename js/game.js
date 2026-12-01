@@ -790,7 +790,7 @@
 
   function onNetMessage(msg) {
     if (msg.t === 'room') return showWaiting(String(msg.code).replace(/[^A-Z]/g, ''));
-    if (msg.t === 'error') return showLobby(msg.msg === 'No open room with that code' ? msg.msg : 'Server error');
+    if (msg.t === 'error') return showLobby(msg.msg); // always one of our own strings
     if (msg.t === 'start') {
       wantRematch = false;
       return startMatch('battle', { kind: 'online', seed: Number(msg.seed) || 0, bombs: !!msg.bombs, host: !!msg.host });
@@ -835,15 +835,11 @@
     }
   }
 
-  function onNetClose() {
-    Sound.stopMusic();
-    FX.reset();
-    showLobby('Lost the connection to the server');
-  }
-
   async function online(message) {
+    const note = overlay.querySelector('.note');
+    if (note) note.textContent = 'Connecting…';
     try {
-      await Net.connect(onNetMessage, onNetClose);
+      await Net.connect(onNetMessage);
       Net.send(message);
     } catch (err) {
       showLobby(err.message);
@@ -854,19 +850,6 @@
     Net.close();
     state = 'menu';
     match = null;
-    if (!Net.available()) {
-      show(`
-        <h2>Online</h2>
-        <div class="sheet center">
-          <p>Online play isn't available on this version: it needs the game server.</p>
-          <p>Download the code, and in the game folder run</p>
-          <p><b>node tools/serve.js --lan</b></p>
-          <p>then open <b>http://localhost:5173</b>.</p>
-        </div>
-        <div class="row"><button data-act="back">Back</button></div>`);
-      on('[data-act="back"]', showVersus);
-      return;
-    }
     show(`
       <h2>Online battle</h2>
       <p class="note" role="status">${note}</p>
@@ -877,7 +860,7 @@
           <input class="code" maxlength="4" placeholder="CODE" aria-label="Room code" autocomplete="off" spellcheck="false">
           <button data-act="join">Join</button>
         </div>
-        <p class="small">Both players must open the same server. On your network, your friend uses the address printed when you start it with --lan.</p>
+        <p class="small">Your friend opens this same page. The two browsers connect directly, so each can see the other's IP address: play with people you know.</p>
       </div>
       <div class="row"><button data-act="back">Back</button></div>`);
     const input = overlay.querySelector('.code');
@@ -976,7 +959,7 @@
       <div class="modes">
         <button class="big hot" data-go="cpu"><b>VS CPU</b><i>Rank up against six rivals</i></button>
         <button class="big hot" data-go="local"><b>2 PLAYERS</b><i>Share one keyboard</i></button>
-        <button class="big hot" data-go="online"><b>ONLINE</b><i>${Net.available() ? 'Battle a friend with a room code' : 'Needs the downloadable version'}</i></button>
+        <button class="big hot" data-go="online"><b>ONLINE</b><i>Battle a friend with a room code</i></button>
       </div>
       <div class="row"><button data-act="back">Back</button></div>`);
     on('[data-go]', (el) => {

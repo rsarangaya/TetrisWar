@@ -1,4 +1,4 @@
-/* Online play: socket plus (un)packing of the opponent's board.
+/* Online play: the connection plus (un)packing of the opponent's board.
  * Each computer runs its own board; the other side is only a mirror of it. */
 (function (root) {
   'use strict';
@@ -6,45 +6,170 @@
   const FIRST_ROW = TOP - 4; // rows above this are never drawn
   const CELLS = [...TYPES, 'G', 'B'];
 
-  let socket = null;
-
   const num = (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v) || 0));
   const int = (v, lo, hi) => Math.floor(num(v, lo, hi));
   const isType = (t) => TYPES.includes(t);
   const point = (p) => [int(p && p[0], 0, W - 1), int(p && p[1], 0, H - 1)];
   const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
 
-  const Net = {
-    // Static hosts such as GitHub Pages cannot run the relay server.
-    available: () => /^https?:$/.test(location.protocol) && !location.hostname.endsWith('.github.io'),
+  /* The two browsers talk directly over WebRTC, so this works on static hosting.
+   * PeerJS's free public service is only used to introduce them by room code.
+   * The player who creates the room acts as referee: it picks seeds and starts rounds. */
+  const LIBRARY = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js';
+  const LIBRARY_HASH = 'sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu';
+  const PREFIX = 'tetriswar-v1-';
+  const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const NO_ROOM = 'No open room with that code';
+  const SILENCE_MS = 10000;
 
-    connect(onMessage, onClose) {
-      this.close();
-      return new Promise((resolve, reject) => {
-        const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-        let opened = false;
-        ws.onopen = () => { opened = true; socket = ws; resolve(); };
-        ws.onmessage = (e) => {
-          try { onMessage(JSON.parse(e.data)); } catch (err) { console.error(err); }
+  let session = null; // { peer, conn, host, bombs, ready: [mine, theirs], timers }
+  let loading = null;
+
+  function loadLibrary() {
+    if (root.Peer) return Promise.resolve();
+    if (!loading) {
+      loading = new Promise((resolve, reject) => {
+        const tag = document.createElement('script');
+        tag.src = LIBRARY;
+        tag.integrity = LIBRARY_HASH;
+        tag.crossOrigin = 'anonymous';
+        tag.onload = resolve;
+        tag.onerror = () => {
+          loading = null;
+          tag.remove();
+          reject(new Error('Could not load the online library. Check your connection.'));
         };
-        ws.onclose = () => {
-          if (!opened) return reject(new Error('Could not reach the game server'));
-          if (socket === ws) {
-            socket = null;
-            onClose();
-          }
-        };
+        document.head.appendChild(tag);
       });
+    }
+    return loading;
+  }
+
+  function startRound(s) {
+    s.ready = [false, false];
+    const start = { t: 'start', seed: Math.floor(Math.random() * 1e9), bombs: s.bombs };
+    s.conn.send(Object.assign({ host: false }, start));
+    s.onMessage(Object.assign({ host: true }, start));
+  }
+
+  function end(s, message) {
+    if (session !== s) return;
+    Net.close();
+    s.onMessage(message);
+  }
+
+  /* Hook up the data channel to the other player. */
+  function attach(s, conn) {
+    s.conn = conn;
+    let heard = Date.now();
+    const lost = () => end(s, { t: 'left' });
+    conn.on('open', () => {
+      if (session !== s) return;
+      clearTimeout(s.deadline);
+      heard = Date.now();
+      // A closed tab is not always reported, so both sides keep saying hello.
+      s.pulse = setInterval(() => {
+        if (Date.now() - heard > SILENCE_MS) return lost();
+        conn.send({ t: 'ping' });
+      }, 1000);
+      if (s.host) startRound(s);
+    });
+    conn.on('data', (msg) => {
+      if (session !== s || !msg || typeof msg.t !== 'string') return;
+      heard = Date.now();
+      try {
+        if (msg.t === 'bye') return lost();
+        if (msg.t === 'rematch') {
+          if (!s.host) return s.onMessage({ t: 'rematch' });
+          s.ready[1] = true;
+          return s.ready[0] ? startRound(s) : s.onMessage({ t: 'rematch' });
+        }
+        // Only these may come from the other player; 'start' only from the host.
+        if (['snap', 'ev', 'attack', 'end'].includes(msg.t) || (msg.t === 'start' && !s.host)) s.onMessage(msg);
+      } catch (err) {
+        console.error(err);
+      }
+    });
+    conn.on('close', lost);
+    conn.on('error', lost);
+  }
+
+  function create(s) {
+    const code = Array.from({ length: 4 }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
+    s.host = true;
+    s.peer = new root.Peer(PREFIX + code);
+    s.peer.on('open', () => {
+      if (session === s && !s.conn) s.onMessage({ t: 'room', code });
+    });
+    s.peer.on('connection', (conn) => {
+      if (session !== s || s.conn) return conn.on('open', () => conn.close()); // room is full
+      attach(s, conn);
+    });
+    s.peer.on('disconnected', () => {
+      if (session === s && !s.conn && !s.peer.destroyed) s.peer.reconnect();
+    });
+    s.peer.on('error', (err) => {
+      if (session !== s) return;
+      if (err.type === 'unavailable-id') { // code already taken, try another
+        s.peer.destroy();
+        return create(s);
+      }
+      if (!s.conn) end(s, { t: 'error', msg: 'Could not reach the matchmaking service' });
+    });
+  }
+
+  function join(s, code) {
+    s.peer = new root.Peer();
+    s.deadline = setTimeout(() => end(s, { t: 'error', msg: 'Could not connect to that room' }), 20000);
+    s.peer.on('open', () => {
+      if (session === s && !s.conn) {
+        attach(s, s.peer.connect(PREFIX + code, { reliable: true, serialization: 'json' }));
+      }
+    });
+    s.peer.on('error', (err) => {
+      if (session !== s) return;
+      if (err.type === 'peer-unavailable') end(s, { t: 'error', msg: NO_ROOM });
+      else if (!s.conn || !s.conn.open) end(s, { t: 'error', msg: 'Could not reach the matchmaking service' });
+    });
+  }
+
+  const Net = {
+    /* Load the library and get ready; send({t:'create'|'join'}) then opens the room. */
+    async connect(onMessage) {
+      this.close();
+      const s = { onMessage, peer: null, conn: null, host: false, bombs: true, ready: [false, false] };
+      session = s;
+      await loadLibrary();
     },
 
     send(msg) {
-      if (socket && socket.readyState === 1) socket.send(JSON.stringify(msg));
+      const s = session;
+      if (!s || !root.Peer) return;
+      if (msg.t === 'create') {
+        s.bombs = msg.bombs !== false;
+        create(s);
+      } else if (msg.t === 'join') {
+        join(s, String(msg.code).toUpperCase());
+      } else if (s.conn && s.conn.open) {
+        if (msg.t === 'rematch' && s.host) {
+          s.ready[0] = true;
+          if (s.ready[1]) startRound(s);
+          else s.conn.send(msg);
+        } else {
+          s.conn.send(msg);
+        }
+      }
     },
 
     close() {
-      const ws = socket;
-      socket = null;
-      if (ws) ws.close();
+      const s = session;
+      session = null;
+      if (!s) return;
+      clearInterval(s.pulse);
+      clearTimeout(s.deadline);
+      if (s.conn && s.conn.open) s.conn.send({ t: 'bye' });
+      // Give the goodbye a moment to leave before tearing the connection down.
+      if (s.peer) setTimeout(() => s.peer.destroy(), 200);
     },
 
     pack(game) {

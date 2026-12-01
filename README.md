@@ -22,17 +22,9 @@ Then open http://localhost:5173. Classic, VS CPU and two-player also work by ope
 
 ## Online with a friend
 
-Not available on the GitHub Pages version, which has no server. Run the game from the code instead.
+Both players open the game page. One picks VS, then Online, then Create room, and sends the 4-letter code to the other.
 
-On the host computer:
-
-```powershell
-node tools/serve.js --lan
-```
-
-The host opens http://localhost:5173. The friend, on the same network, opens the address the server prints. Windows may ask to allow Node through the firewall (private networks is enough).
-
-This covers a shared network only. Playing across the internet needs a VPN such as Tailscale, or hosting the server somewhere both players can reach. Matches trust each player's own computer, so play with people you know.
+The two browsers connect directly (WebRTC). The free public [PeerJS](https://peerjs.com) service introduces them, and the PeerJS library loads from jsDelivr when you first go online. Some strict school or work networks block this kind of connection. Each player can see the other's IP address and matches trust each player's own computer, so play with people you know.
 
 ## Keys
 
