@@ -189,7 +189,7 @@
     const columns = new Map();
     for (const [x, y] of e.cells) if (!columns.has(x) || y < columns.get(x)) columns.set(x, y);
     for (const [x, y] of columns) {
-      const top = Math.max(view.y, view.y + (y - e.dist - TOP) * view.cell);
+      const top = Math.max(view.y - 2 * view.cell, view.y + (y - e.dist - TOP) * view.cell);
       const bottom = view.y + (y - TOP) * view.cell;
       if (bottom > top) FX.trail(view.x + x * view.cell + 2, top, view.cell - 4, bottom - top, color);
     }
@@ -213,7 +213,7 @@
 
     for (const row of e.removed) {
       const py = view.y + (row.y - TOP) * view.cell;
-      if (row.y >= TOP) FX.flash(view.x, py, w, view.cell, row.bomb ? '#ff9a2e' : '#ffffff', 0.26);
+      if (row.y >= TOP - 2) FX.flash(view.x, py, w, view.cell, row.bomb ? '#ff9a2e' : '#ffffff', 0.26);
       row.cells.forEach((c, x) => {
         if (c) FX.burst(view.x + (x + 0.5) * view.cell, py + view.cell / 2, COLORS[c], big ? 5 : 3, big ? 440 : 280);
       });

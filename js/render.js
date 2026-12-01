@@ -99,6 +99,8 @@
   function board(g, game, view, time) {
     const { x, y, cell, color } = view;
     const w = W * cell, h = VIS * cell;
+    // The frame covers the spawn rows too, so no block ever straddles its edge.
+    const top = y - HEADROOM * cell, full = h + HEADROOM * cell;
     const [sx, sy] = root.FX.offset(view.key);
     g.save();
     g.translate(sx, sy);
@@ -109,17 +111,17 @@
     g.shadowColor = edge;
     g.shadowBlur = danger ? 38 : 20;
     g.fillStyle = 'rgba(7,5,24,.86)';
-    g.fillRect(x - 4, y - 4, w + 8, h + 8);
+    g.fillRect(x - 4, top - 4, w + 8, full + 8);
     g.strokeStyle = edge;
     g.lineWidth = 4;
-    g.strokeRect(x - 4, y - 4, w + 8, h + 8);
+    g.strokeRect(x - 4, top - 4, w + 8, full + 8);
     g.restore();
 
     g.strokeStyle = 'rgba(150,140,255,.11)';
     g.lineWidth = 1;
     g.beginPath();
-    for (let i = 1; i < W; i++) { g.moveTo(x + i * cell + 0.5, y); g.lineTo(x + i * cell + 0.5, y + h); }
-    for (let i = 1; i < VIS; i++) { g.moveTo(x, y + i * cell + 0.5); g.lineTo(x + w, y + i * cell + 0.5); }
+    for (let i = 1; i < W; i++) { g.moveTo(x + i * cell + 0.5, top); g.lineTo(x + i * cell + 0.5, y + h); }
+    for (let i = 1 - HEADROOM; i < VIS; i++) { g.moveTo(x, y + i * cell + 0.5); g.lineTo(x + w, y + i * cell + 0.5); }
     g.stroke();
 
     // Two rows above the field are drawn too; layouts leave room for them.
@@ -145,7 +147,7 @@
       g.lineWidth = Math.max(2, cell * 0.08);
       for (const [cx, cy] of ROT[p.type][p.rot]) {
         const row = gy + cy - TOP;
-        if (row < 0) continue;
+        if (row < -HEADROOM) continue;
         g.fillStyle = COLORS[p.type] + '33';
         g.strokeStyle = COLORS[p.type] + 'cc';
         g.fillRect(x + (p.x + cx) * cell + 2, y + row * cell + 2, cell - 4, cell - 4);
@@ -166,15 +168,15 @@
 
     if (danger) {
       const a = 0.16 + 0.1 * Math.sin(time * 10);
-      const grad = g.createLinearGradient(0, y, 0, y + h * 0.4);
+      const grad = g.createLinearGradient(0, top, 0, top + full * 0.4);
       grad.addColorStop(0, `rgba(255,30,70,${a * 2})`);
       grad.addColorStop(1, 'rgba(255,30,70,0)');
       g.fillStyle = grad;
-      g.fillRect(x, y, w, h * 0.4);
+      g.fillRect(x, top, w, full * 0.4);
     }
     if (view.grey) {
       g.fillStyle = `rgba(15,10,30,${view.grey * 0.7})`;
-      g.fillRect(x, y, w, h);
+      g.fillRect(x, top, w, full);
     }
     meter(g, game, view, time);
     g.restore();
