@@ -12,6 +12,8 @@
 
   const MATCH_MS = 120000;
   const VS_STEP_MS = 20000; // VS speeds up one level this often
+  const VS_HEAD_START = 3; // VS runs this many speed levels ahead of Classic
+  const BOT_HEAD_START = 1.3; // and its CPU rivals start this much quicker
   const LINES_PER_LEVEL = 10;
   const RANKS = [
     'Newbie', 'Novice', 'Rookie', 'Trainee', 'Hobbyist', 'Practitioner', 'Contender', 'Achiever',
@@ -85,7 +87,7 @@
     const seed = opts.seed !== undefined ? opts.seed : (Math.random() * 1e9) | 0;
     const bombs = opts.bombs !== undefined ? opts.bombs : save.bombs;
     const garbageMode = bombs ? 'bomb' : 'hole';
-    const start = Engine.gravityFor(1);
+    const start = Engine.gravityFor(mode === 'battle' ? 1 + VS_HEAD_START : 1);
     const makeGame = (gravity) => {
       const game = new Engine.Game({ seed, gravity, garbageMode });
       game.softDropMs = save.sdf;
@@ -104,7 +106,7 @@
     if (mode === 'battle' && kind === 'cpu') {
       const foe = Characters.ROSTER.find((c) => c.id === save.foe) || Characters.ROSTER[0];
       // The bot gets its own copy of the style because its speed rises during the match.
-      m.foe = makeSide(LAYOUT.foe, makeGame(0), foe, { bot: new AI.Bot(Object.assign({}, foe.style)) });
+      m.foe = makeSide(LAYOUT.foe, makeGame(0), foe, { bot: new AI.Bot(Object.assign({}, foe.style, { pps: foe.style.pps * BOT_HEAD_START })) });
       for (const b of BOOSTS) {
         if (chosenBoosts.has(b.id) && save.coins >= b.cost) {
           save.coins -= b.cost;
@@ -330,8 +332,8 @@
     if (level === m.level) return;
     m.level = level;
     for (const side of [m.me, m.foe]) {
-      if (side.bot) side.bot.style.pps = side.char.style.pps * (1 + 0.1 * (level - 1));
-      else if (!side.remote) side.game.opts.gravity = Engine.gravityFor(level);
+      if (side.bot) side.bot.style.pps = side.char.style.pps * (BOT_HEAD_START + 0.1 * (level - 1));
+      else if (!side.remote) side.game.opts.gravity = Engine.gravityFor(level + VS_HEAD_START);
     }
     FX.text(m.cx, 352, 'SPEED UP!', { size: 44, color: '#7dffb0', glow: '#00c46a' });
     if (!m.rushShown) Sound.setTempo(136 + level * 4);
@@ -1018,7 +1020,7 @@
       <h2>How to play</h2>
       <div class="sheet">
         <p><b>Classic:</b> play as long as you can. Every 10 lines the pieces fall faster.</p>
-        <p><b>VS</b> gets faster every 20 seconds.</p>
+        <p><b>VS</b> starts much faster than Classic and speeds up every 20 seconds.</p>
         <p><b>Win a VS match</b> by knocking out your rival. If both survive 2:00, the most lines sent wins, then the lower stack.</p>
         <p><b>Bombs:</b> garbage rows can't be filled. Land a piece directly on a bomb to blow its row up. Stacked bombs chain and send extra lines.</p>
         <p><b>Attack:</b> your attacks cancel the meter beside your board first. Whatever is left in it rises after your next drop.</p>

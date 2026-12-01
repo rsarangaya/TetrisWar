@@ -15,7 +15,7 @@ Then open http://localhost:5173. Classic, VS CPU and two-player also work by ope
 ## Modes
 
 - **Classic:** endless. Pieces fall faster every 10 lines (1 second per row at level 1, near instant by level 20).
-- **VS:** the first K.O. wins. If both survive 2 minutes, most lines sent wins. Speeds up every 20 seconds.
+- **VS:** the first K.O. wins. If both survive 2 minutes, most lines sent wins. Starts at about twice Classic's opening speed and speeds up every 20 seconds, from roughly 0.47 to 0.09 seconds per row.
   - **VS CPU:** six rivals, ranks, stars, coins and boosts.
   - **2 Players:** one keyboard.
   - **Online:** one player creates a room, the other joins with the 4-letter code.
