@@ -18,6 +18,16 @@
       style: { pps: 2.5, noise: 0, blunder: 0, aggression: 2.8, lookahead: true, well: true } },
   ];
   const YOU = { id: 'ace', name: 'YOU', tag: '', color: '#ffe14d' };
+  // Looks a player can pick for online matches.
+  const AVATARS = [
+    { id: 'ace', label: 'The Guy' },
+    { id: 'scottish', label: 'Scottish Fold' },
+    { id: 'tabby', label: 'Orange Tabby' },
+    { id: 'british', label: 'British Shorthair' },
+    { id: 'siamese', label: 'White Siamese' },
+  ];
+  // Anything unknown, including junk from the other computer, becomes the default.
+  const avatarId = (id) => (AVATARS.some((a) => a.id === id) ? id : YOU.id);
 
   function ellipse(g, x, y, rx, ry, fill) {
     g.beginPath();
@@ -70,10 +80,174 @@
     }
   }
 
+  function line(g, pts, color, width) {
+    g.beginPath();
+    pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.strokeStyle = color;
+    g.lineWidth = width;
+    g.lineCap = 'round';
+    g.stroke();
+  }
+
+  /* ---------- cats ---------- */
+  // A path from a start point through [controlX, controlY, x, y] curves.
+  function shape(g, start, curves, fill) {
+    g.beginPath();
+    g.moveTo(start[0], start[1]);
+    for (const c of curves) g.quadraticCurveTo(c[0], c[1], c[2], c[3]);
+    g.closePath();
+    g.fillStyle = fill;
+    g.fill();
+  }
+
+  // Run a drawing once for each side of the face, mirrored.
+  function both(g, draw) {
+    for (const s of [-1, 1]) {
+      g.save();
+      g.scale(s, 1);
+      draw();
+      g.restore();
+    }
+  }
+
+  // Wide head with pointed tufts of fur on the cheeks.
+  function catHead(g, fill) {
+    shape(g, [0, -31], [
+      [30, -31, 38, -6], [42, 5, 41, 11], [44, 14, 50, 19], [44, 20, 40, 21], [42, 25, 44, 29],
+      [37, 28, 33, 29], [22, 43, 0, 43], [-22, 43, -33, 29], [-37, 28, -44, 29], [-42, 25, -40, 21],
+      [-44, 20, -50, 19], [-44, 14, -41, 11], [-42, 5, -38, -6], [-30, -31, 0, -31],
+    ], fill);
+  }
+
+  function pointedEars(g, fur, inner) {
+    both(g, () => {
+      shape(g, [8, -27], [[22, -44, 36, -52], [43, -34, 39, -4]], fur);
+      shape(g, [17, -25], [[25, -37, 33, -43], [36, -30, 33, -15]], inner);
+    });
+  }
+
+  // Small ears whose tips flop forward and down.
+  function foldedEars(g, fur, flap) {
+    both(g, () => {
+      shape(g, [10, -27], [[24, -45, 40, -37], [44, -24, 39, -6]], fur);
+      shape(g, [14, -30], [[27, -42, 40, -36], [39, -24, 31, -13], [24, -24, 14, -30]], flap);
+    });
+  }
+
+  function catEyes(g, mood, iris, ink) {
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    both(g, () => {
+      if (mood === 'happy') {
+        g.beginPath();
+        g.moveTo(8, 4);
+        g.quadraticCurveTo(17, -8, 27, 2);
+        g.strokeStyle = ink;
+        g.lineWidth = 4;
+        g.stroke();
+      } else if (mood === 'hurt') {
+        line(g, [[26, -6], [10, 1], [26, 8]], ink, 4);
+      } else {
+        // Almond eyes tipped up at the outer corner, with a slit pupil.
+        const almond = () => shape(g, [5, 4], [[12, -14, 30, -7], [27, 13, 5, 4]], iris);
+        almond();
+        g.save();
+        g.clip();
+        ellipse(g, 17, -0.5, 2.5, 7.5, '#120a1c');
+        g.restore();
+        g.strokeStyle = '#1c1024';
+        g.lineWidth = 2;
+        g.stroke();
+        ellipse(g, 20, -3, 2.2, 2.2, '#fff');
+      }
+    });
+  }
+
+  function catMuzzle(g, mood, nose, ink) {
+    shape(g, [-6, 12], [[0, 9, 6, 12], [4, 17, 0, 19], [-4, 17, -6, 12]], nose);
+    g.strokeStyle = ink;
+    g.lineWidth = 2.6;
+    g.lineCap = 'round';
+    g.beginPath();
+    if (mood === 'hurt') {
+      g.moveTo(-10, 31);
+      g.quadraticCurveTo(0, 19, 10, 31);
+    } else {
+      // The split upper lip that makes it a cat's mouth.
+      g.moveTo(0, 19);
+      g.lineTo(0, 22);
+      g.quadraticCurveTo(-4, 29, -11, 24);
+      g.moveTo(0, 22);
+      g.quadraticCurveTo(4, 29, 11, 24);
+    }
+    g.stroke();
+    if (mood === 'happy') {
+      shape(g, [-7, 27], [[0, 24, 7, 27], [6, 38, 0, 38], [-6, 38, -7, 27]], '#e8657f');
+    }
+  }
+
+  function whiskers(g, color) {
+    both(g, () => {
+      line(g, [[22, 15], [54, 8]], color, 1.6);
+      line(g, [[23, 19], [56, 19]], color, 1.6);
+      line(g, [[22, 23], [53, 30]], color, 1.6);
+    });
+  }
+
+  const CATS = {
+    // White and grey.
+    scottish(g, mood) {
+      foldedEars(g, '#8d95a5', '#6d7586');
+      catHead(g, '#a4acbb');
+      // White blaze, muzzle and chin.
+      shape(g, [0, -24], [[4, -4, 12, 8], [36, 14, 33, 29], [22, 43, 0, 43], [-22, 43, -33, 29], [-36, 14, -12, 8], [-4, -4, 0, -24]], '#fbfbfd');
+      both(g, () => line(g, [[13, -22], [18, -13]], '#7b8394', 3));
+      catEyes(g, mood, '#f6a623', '#2a2233');
+      catMuzzle(g, mood, '#ee8da0', '#4a3b4f');
+      whiskers(g, '#e6e9f2');
+    },
+    // Orange and white.
+    tabby(g, mood) {
+      pointedEars(g, '#f28c28', '#ffc2b0');
+      catHead(g, '#f28c28');
+      for (const x of [-11, 11]) line(g, [[x * 1.2, -27], [x, -15]], '#bb590b', 4.5);
+      both(g, () => {
+        line(g, [[39, 0], [29, 3]], '#bb590b', 4);
+        line(g, [[41, 9], [32, 10]], '#bb590b', 4);
+      });
+      shape(g, [0, -22], [[3, -2, 9, 9], [34, 11, 33, 29], [22, 43, 0, 43], [-22, 43, -33, 29], [-34, 11, -9, 9], [-3, -2, 0, -22]], '#fff8ee');
+      catEyes(g, mood, '#8ed04a', '#3a1c08');
+      catMuzzle(g, mood, '#ee7d92', '#7a4326');
+      whiskers(g, '#fff');
+    },
+    british(g, mood) {
+      // Shorter ears set wide apart, with round tips.
+      both(g, () => {
+        shape(g, [14, -27], [[29, -48, 39, -42], [47, -30, 40, -5]], '#835232');
+        shape(g, [21, -26], [[31, -40, 36, -35], [40, -27, 35, -17]], '#c58b78');
+      });
+      catHead(g, '#8a5a3b');
+      both(g, () => ellipse(g, 12, 24, 14, 11, '#b98a66'));
+      ellipse(g, 0, 34, 10, 7, '#b98a66');
+      catEyes(g, mood, '#ff9d1f', '#22110a');
+      catMuzzle(g, mood, '#5b3526', '#3d2116');
+      whiskers(g, '#f6e2cf');
+    },
+    // White coat, black face.
+    siamese(g, mood) {
+      pointedEars(g, '#2a201f', '#74504f');
+      catHead(g, '#fbf6ee');
+      shape(g, [0, -17], [[9, -6, 22, -11], [37, -6, 30, 11], [24, 38, 0, 40], [-24, 38, -30, 11], [-37, -6, -22, -11], [-9, -6, 0, -17]], '#2a201f');
+      catEyes(g, mood, '#4fc8ff', '#f8efe6');
+      catMuzzle(g, mood, '#0f0a0a', '#d9c8bd');
+      whiskers(g, '#c9bdb6');
+    },
+  };
+
   const BODY = {
     ace(g, c) {
       ellipse(g, 0, 6, 38, 38, '#ffd9b0');
-      poly(g, [[-42, -6], [-34, -44], [-12, -30], [-2, -52], [14, -32], [36, -42], [42, -4], [14, -20], [-18, -18]], '#3b2b6b');
+      poly(g, [[-42, -6], [-34, -44], [-12, -30], [-2, -52], [14, -32], [36, -42], [42, -4], [14, -20], [-18, -18]], '#8a4b2a');
       g.fillStyle = c;
       g.fillRect(-40, -18, 80, 9);
     },
@@ -139,11 +313,15 @@
     const jitter = mood === 'hurt' ? Math.sin(t * 55) * 3 : 0;
     g.translate(jitter * scale, hop * scale);
     g.scale(scale, scale);
-    (BODY[char.id] || BODY.ace)(g, char.color);
-    face(g, mood, char.id === 'vexa' || char.id === 'ace' ? 6 : 2, 14);
+    if (CATS[char.id]) {
+      CATS[char.id](g, mood);
+    } else {
+      (BODY[char.id] || BODY.ace)(g, char.color);
+      face(g, mood, char.id === 'vexa' || char.id === 'ace' ? 6 : 2, 14);
+    }
     if (mood === 'hurt') ellipse(g, 30, -14 + ((t * 40) % 12), 4, 7, '#7fd4ff');
     g.restore();
   }
 
-  root.Characters = { ROSTER, YOU, draw: drawCharacter };
+  root.Characters = { ROSTER, YOU, AVATARS, avatarId, draw: drawCharacter };
 })(window);

@@ -196,6 +196,9 @@
       g.fillRect(0, 529, 1600, 5);
       g.translate(800 + slide * 1100, b.sub ? 438 : 456);
       g.font = `italic 900 108px ${FONT}`;
+      // Long messages shrink to stay on screen.
+      const size = Math.min(108, (108 * 1480) / g.measureText(b.str).width);
+      g.font = `italic 900 ${size}px ${FONT}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.shadowColor = b.color;

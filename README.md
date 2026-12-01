@@ -26,6 +26,10 @@ Both players open the game page. One picks VS, then Online, then Create room, an
 
 The two browsers connect directly (WebRTC). The free public [PeerJS](https://peerjs.com) service introduces them, and the PeerJS library loads from jsDelivr when you first go online. Some strict school or work networks block this kind of connection. Each player can see the other's IP address and matches trust each player's own computer, so play with people you know.
 
+## Avatars
+
+On the Online screen, pick how you look to your rival: Classic, Scottish Fold, Orange Tabby, British Shorthair or White Siamese.
+
 ## Keys
 
 | Action | Solo, CPU, online | Player 1 | Player 2 |

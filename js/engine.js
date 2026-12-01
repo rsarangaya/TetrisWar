@@ -72,6 +72,17 @@
     return Math.pow(0.8 - n * 0.007, n) * 1000;
   }
 
+  /* Who won a VS match, from two reports of { ko, sent, height }. ko is the match
+   * time at which that player topped out, or null if they never did. Swapping the
+   * arguments always negates the result, so neither side is favoured. */
+  function verdict(a, b) {
+    const lasted = (r) => (r.ko === null ? Infinity : r.ko);
+    if (lasted(a) !== lasted(b)) return { result: lasted(a) > lasted(b) ? 1 : -1, reason: 'ko' };
+    if (a.ko !== null) return { result: 0, reason: 'ko' };
+    // Time ran out: most lines sent, then the lower stack.
+    return { result: Math.sign(a.sent - b.sent || b.height - a.height), reason: 'time' };
+  }
+
   function mulberry32(seed) {
     let a = seed >>> 0;
     return function () {
@@ -468,7 +479,7 @@
 
   const api = {
     W, H, VIS, TOP, ROT, TYPES, Game,
-    collides, tryRotate, tspinType, resolvePlacement, attackFor, comboBonus, emptyGrid, gravityFor,
+    collides, tryRotate, tspinType, resolvePlacement, attackFor, comboBonus, emptyGrid, gravityFor, verdict,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

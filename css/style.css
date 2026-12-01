@@ -69,6 +69,10 @@ button.hot { background: linear-gradient(#ff4d7a, #8a1a68); border-color: #ff9ab
 .card i { min-height: 36px; }
 .card em { font-style: normal; font-size: 13px; color: #ffe27a; margin-top: 4px; }
 .card.on { border-color: var(--c); box-shadow: 0 0 28px var(--c); transform: translateY(-4px); }
+.avatars { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.avatars .card { width: 150px; --c: #ffe14d; }
+.avatars .card canvas { width: 104px; height: 96px; }
+.avatars .card i { min-height: 0; }
 .boost { width: 270px; }
 .boost.on { border-color: #ffd21f; background: linear-gradient(#7a5b0e, #3c2a05); box-shadow: 0 0 22px rgba(255, 210, 31, .7); }
 

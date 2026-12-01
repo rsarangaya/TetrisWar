@@ -36,7 +36,7 @@
   /* ---------- saved progress ---------- */
   const DEFAULTS = {
     rank: 1, stars: 0, coins: 1000, wins: 0, losses: 0, bestScore: 0,
-    das: 130, arr: 20, sdf: 25, music: true, sfx: true, shake: true, bombs: true, foe: 'pip',
+    das: 130, arr: 20, sdf: 25, music: true, sfx: true, shake: true, bombs: true, foe: 'pip', avatar: 'ace',
   };
   let save = Object.assign({}, DEFAULTS);
   try {
@@ -72,6 +72,9 @@
   const PLAYER_ONE = Object.assign({}, Characters.YOU, { name: 'PLAYER 1', color: '#35c8ff' });
   const PLAYER_TWO = Object.assign({}, Characters.YOU, { name: 'PLAYER 2', color: '#ff5c8a' });
   const RIVAL = Object.assign({}, Characters.YOU, { name: 'RIVAL', color: '#ff5c8a' });
+  const LOSS_TAUNT = 'YOU LOSE NERD! LOSER HAHAHA'; // shown to whoever loses online
+  const wearing = (char, id) => Object.assign({}, char, { id: Characters.avatarId(id) });
+  let rivalAvatar = 'ace';
 
   function makeSide(view, game, char, extra) {
     return Object.assign({
@@ -94,13 +97,13 @@
       return game;
     };
     const m = {
-      mode, kind, host: !!opts.host, time: 0, countdown: 3200, lastCount: 4, over: null, endFor: 0,
+      mode, kind, mine: null, theirs: null, time: 0, countdown: 3200, lastCount: 4, over: null, endFor: 0,
       score: 0, level: 1, boosts: new Set(), rushLeft: 15, rushShown: false, lastTick: 0,
       netAcc: 0, lastSnap: '', menuOpen: false, foe: null,
       cx: kind === 'cpu' ? 900 : 800,
     };
     const meView = mode !== 'battle' ? LAYOUT.solo : kind === 'cpu' ? LAYOUT.me : LAYOUT.p1;
-    const meChar = kind === 'local' ? PLAYER_ONE : Characters.YOU;
+    const meChar = kind === 'local' ? PLAYER_ONE : kind === 'online' ? wearing(Characters.YOU, save.avatar) : Characters.YOU;
     m.me = makeSide(meView, makeGame(start), meChar, { human: true });
 
     if (mode === 'battle' && kind === 'cpu') {
@@ -117,7 +120,7 @@
       persist();
     } else if (mode === 'battle') {
       const online = kind === 'online';
-      m.foe = makeSide(LAYOUT.p2, makeGame(start), online ? RIVAL : PLAYER_TWO, { human: !online, remote: online });
+      m.foe = makeSide(LAYOUT.p2, makeGame(start), online ? wearing(RIVAL, rivalAvatar) : PLAYER_TWO, { human: !online, remote: online });
     }
 
     const sides = kind === 'local' ? [[m.me, KEYS_P1], [m.foe, KEYS_P2]] : [[m.me, KEYS_SOLO]];
@@ -350,12 +353,45 @@
     Backdrop.pulse = 1;
     setMood(side, 'hurt', 2000);
     if (!other) return finish('topout');
-    other.kos++;
     side.down = true;
     setMood(other, 'happy', 2000);
     FX.text(cx, cy, 'K.O.!', { size: 130 * (side.view.cell / 36), color: '#fff', glow: '#ff1744', max: 2 });
-    // Online, only the host calls the match, so both screens agree.
-    if (match.kind !== 'online' || match.host) finish('ko');
+    if (match.kind !== 'online') {
+      other.kos++;
+      finish('ko');
+    } else if (!side.remote) {
+      report(match.time < MATCH_MS ? match.time : null);
+    }
+  }
+
+  /* ---------- online judging ---------- */
+  /* My side of the match is over: freeze my board and tell the other player. */
+  function report(ko) {
+    const m = match;
+    if (m.mine) return;
+    m.mine = { ko, sent: m.me.sent, height: m.me.game.height(), stats: m.me.stats };
+    Net.send(Object.assign({ t: 'done' }, m.mine));
+    judge();
+  }
+
+  /* Both computers run this on the same two reports, so neither one is referee. */
+  function judge() {
+    const m = match;
+    if (!m.mine || !m.theirs || m.over) return;
+    const { result, reason } = Engine.verdict(m.mine, m.theirs);
+    for (const [side, own, won] of [[m.me, m.mine, result > 0], [m.foe, m.theirs, result < 0]]) {
+      side.sent = own.sent;
+      Object.assign(side.stats, own.stats);
+      side.kos = reason === 'ko' && won ? 1 : 0;
+    }
+    finish(reason, result);
+  }
+
+  function readReport(msg) {
+    const num = (v) => Math.max(0, Number(v) || 0);
+    const stats = {};
+    for (const key in match.me.stats) stats[key] = num(msg.stats && msg.stats[key]);
+    return { ko: msg.ko === null ? null : num(msg.ko), sent: num(msg.sent), height: num(msg.height), stats };
   }
 
   /* ---------- end of match ---------- */
@@ -395,8 +431,6 @@
     return notes;
   }
 
-  const tally = (side) => ({ kos: side.kos, sent: side.sent, stats: side.stats });
-
   function finish(reason, forced) {
     if (match.over) return;
     const m = match;
@@ -410,12 +444,11 @@
         save.coins += coins;
         m.over.coins = coins;
         m.over.notes = awardStars(result);
-      } else if (m.kind === 'online' && m.host) {
-        Net.send({ t: 'end', reason, result, host: tally(m.me), guest: tally(m.foe) });
       }
       setMood(m.me, result > 0 ? 'happy' : result < 0 ? 'hurt' : 'idle', 1e9);
       setMood(m.foe, result < 0 ? 'happy' : result > 0 ? 'hurt' : 'idle', 1e9);
-      const win = m.kind === 'local' ? (result > 0 ? 'P1 WINS!' : 'P2 WINS!') : result > 0 ? 'YOU WIN!' : 'YOU LOSE';
+      const win = m.kind === 'local' ? (result > 0 ? 'P1 WINS!' : 'P2 WINS!')
+        : result > 0 ? 'YOU WIN!' : m.kind === 'online' ? LOSS_TAUNT : 'YOU LOSE';
       FX.banner(result === 0 ? 'DRAW' : win, result > 0 ? '#ffe14d' : result < 0 ? '#ff4d6d' : '#9ffcff', 2.2,
         reason === 'ko' ? 'K.O.' : "TIME'S UP");
       Sound.play(result < 0 && m.kind !== 'local' ? 'lose' : 'win');
@@ -483,7 +516,7 @@
       if (!side) continue;
       if (side.remote) {
         for (const item of side.game.pending) item.age += dt;
-      } else {
+      } else if (!m.mine) {
         if (side.bot) side.bot.update(side.game, dt);
         side.game.tick(dt);
       }
@@ -514,7 +547,13 @@
         m.lastTick = sec;
         Sound.play('tick');
       }
-      if (left <= 0 && (m.kind !== 'online' || m.host)) finish('time');
+      if (m.kind !== 'online') {
+        if (left <= 0) finish('time');
+      } else {
+        // Play to the full time, or only as long as a knocked-out rival lasted.
+        const limit = m.theirs && m.theirs.ko !== null ? Math.min(MATCH_MS, m.theirs.ko) : MATCH_MS;
+        if (m.time >= limit) report(null);
+      }
     }
     if (m.over) state = 'over';
   }
@@ -676,7 +715,7 @@
     }
   }
 
-  const canAct = (side) => state === 'play' && !!side.game.piece;
+  const canAct = (side) => state === 'play' && !!side.game.piece && !match.mine;
 
   function press(c, action) {
     const { side } = c;
@@ -791,11 +830,15 @@
   let wantRematch = false;
 
   function onNetMessage(msg) {
+    if (msg.t === 'hello') {
+      rivalAvatar = Characters.avatarId(msg.avatar);
+      return;
+    }
     if (msg.t === 'room') return showWaiting(String(msg.code).replace(/[^A-Z]/g, ''));
     if (msg.t === 'error') return showLobby(msg.msg); // always one of our own strings
     if (msg.t === 'start') {
       wantRematch = false;
-      return startMatch('battle', { kind: 'online', seed: Number(msg.seed) || 0, bombs: !!msg.bombs, host: !!msg.host });
+      return startMatch('battle', { kind: 'online', seed: Number(msg.seed) || 0, bombs: !!msg.bombs });
     }
     if (msg.t === 'left') {
       Sound.stopMusic();
@@ -821,19 +864,15 @@
         foe.sent += n;
         launchAttack(foe, match.me, n, false);
       }
-    } else if (msg.t === 'end' && !match.host) {
-      const take = (side, data) => {
-        side.kos = Number(data.kos) || 0;
-        side.sent = Number(data.sent) || 0;
-        for (const key in side.stats) side.stats[key] = Number(data.stats[key]) || 0;
-      };
-      handleEvents(match.foe); // show the final K.O. before the totals replace ours
-      take(match.foe, msg.host);
-      take(match.me, msg.guest);
-      match.menuOpen = false;
-      hideOverlay();
-      finish(msg.reason === 'ko' ? 'ko' : 'time', -Math.sign(Number(msg.result) || 0));
-      state = 'over';
+    } else if (msg.t === 'done') {
+      handleEvents(foe); // show their K.O. before any result
+      match.theirs = readReport(msg);
+      judge();
+      if (match.over) {
+        match.menuOpen = false;
+        hideOverlay();
+        state = 'over';
+      }
     }
   }
 
@@ -841,8 +880,9 @@
     const note = overlay.querySelector('.note');
     if (note) note.textContent = 'Connecting…';
     try {
+      rivalAvatar = 'ace';
       await Net.connect(onNetMessage);
-      Net.send(message);
+      Net.send(Object.assign({ avatar: save.avatar }, message));
     } catch (err) {
       showLobby(err.message);
     }
@@ -855,6 +895,13 @@
     show(`
       <h2>Online battle</h2>
       <p class="note" role="status">${note}</p>
+      <h3>Your avatar</h3>
+      <div class="avatars">${Characters.AVATARS.map((a) => `
+        <button class="card" data-avatar="${a.id}">
+          <canvas width="130" height="120" data-char="${a.id}"></canvas>
+          <i>${a.label}</i>
+        </button>`).join('')}
+      </div>
       <div class="sheet center">
         <p>One player creates a room, the other types its code.</p>
         <button class="go" data-act="create">Create room</button>
@@ -865,6 +912,18 @@
         <p class="small">Your friend opens this same page. The two browsers connect directly, so each can see the other's IP address: play with people you know.</p>
       </div>
       <div class="row"><button data-act="back">Back</button></div>`);
+    portraits();
+    const mark = () => overlay.querySelectorAll('[data-avatar]').forEach((el) => {
+      const picked = el.dataset.avatar === Characters.avatarId(save.avatar);
+      el.classList.toggle('on', picked);
+      el.setAttribute('aria-pressed', picked);
+    });
+    mark();
+    on('[data-avatar]', (el) => {
+      save.avatar = el.dataset.avatar;
+      persist();
+      mark();
+    });
     const input = overlay.querySelector('.code');
     const join = () => {
       if (input.value.length === 4) online({ t: 'join', code: input.value });
@@ -914,7 +973,7 @@
 
   function portraits() {
     overlay.querySelectorAll('canvas[data-char]').forEach((c) => {
-      const char = Characters.ROSTER.find((r) => r.id === c.dataset.char);
+      const char = Characters.ROSTER.find((r) => r.id === c.dataset.char) || wearing(Characters.YOU, c.dataset.char);
       const cg = c.getContext('2d');
       cg.clearRect(0, 0, c.width, c.height);
       Characters.draw(cg, char, c.width / 2, c.height / 2 + 6, 1.1, c.dataset.mood || 'idle', 0);
@@ -1079,7 +1138,7 @@
         el.textContent = 'Click again to erase rank and records';
         return;
       }
-      const keep = { das: save.das, arr: save.arr, sdf: save.sdf, music: save.music, sfx: save.sfx, shake: save.shake, bombs: save.bombs };
+      const keep = { das: save.das, arr: save.arr, sdf: save.sdf, music: save.music, sfx: save.sfx, shake: save.shake, bombs: save.bombs, avatar: save.avatar };
       save = Object.assign({}, DEFAULTS, keep);
       persist();
       showSettings(back);
@@ -1105,7 +1164,8 @@
     const m = match, o = m.over, s = m.me.stats;
     let head, body;
     if (m.mode === 'battle') {
-      head = o.result === 0 ? 'Draw' : m.kind === 'local' ? `Player ${o.result > 0 ? 1 : 2} wins!` : o.result > 0 ? 'Victory!' : 'Defeat';
+      head = o.result === 0 ? 'Draw' : m.kind === 'local' ? `Player ${o.result > 0 ? 1 : 2} wins!`
+        : o.result > 0 ? 'Victory!' : m.kind === 'online' ? LOSS_TAUNT : 'Defeat';
       const f = m.foe.stats;
       const row = (name, a, b) => `<tr><td>${a}</td><th>${name}</th><td>${b}</td></tr>`;
       body = `

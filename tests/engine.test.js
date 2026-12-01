@@ -26,6 +26,22 @@ test('speed curve starts at one second per row and only gets faster', () => {
   assert.strictEqual(E.gravityFor(99), E.gravityFor(20));
 });
 
+test('VS verdict is the same whichever side asks', () => {
+  const r = (ko, sent = 0, height = 0) => ({ ko, sent, height });
+  const cases = [
+    [r(50000), r(50100), -1], // topped out sooner, loses
+    [r(null), r(80000), 1],
+    [r(70000), r(70000), 0],
+    [r(null, 9, 5), r(null, 4, 1), 1], // time: lines sent first
+    [r(null, 4, 3), r(null, 4, 8), 1], // then the lower stack
+    [r(null, 4, 3), r(null, 4, 3), 0],
+  ];
+  for (const [a, b, expected] of cases) {
+    assert.strictEqual(E.verdict(a, b).result, expected);
+    assert.strictEqual(E.verdict(b, a).result + expected, 0);
+  }
+});
+
 test('attack table', () => {
   assert.deepStrictEqual([1, 2, 3, 4].map((n) => E.attackFor(n, null, false)), [0, 1, 2, 4]);
   assert.strictEqual(E.attackFor(4, null, true), 6);

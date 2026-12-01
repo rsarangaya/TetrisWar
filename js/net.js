@@ -14,7 +14,8 @@
 
   /* The two browsers talk directly over WebRTC, so this works on static hosting.
    * PeerJS's free public service is only used to introduce them by room code.
-   * The player who creates the room acts as referee: it picks seeds and starts rounds. */
+   * The player who creates the room picks seeds and starts rounds. Judging is not
+   * theirs alone: both computers apply the same rule (see Engine.verdict). */
   const LIBRARY = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js';
   const LIBRARY_HASH = 'sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu';
   const PREFIX = 'tetriswar-v1-';
@@ -45,11 +46,27 @@
     return loading;
   }
 
+  /* Before each round, time a few round trips so both clocks can start together. */
   function startRound(s) {
     s.ready = [false, false];
+    s.trips = [];
+    probe(s);
+  }
+
+  function probe(s) {
+    s.probedAt = performance.now();
+    s.conn.send({ t: 'probe' });
+  }
+
+  function launch(s) {
+    // The start message takes about half a round trip, so wait that long here too.
+    const wait = Math.min(1000, Math.min(...s.trips) / 2);
+    s.trips = null;
     const start = { t: 'start', seed: Math.floor(Math.random() * 1e9), bombs: s.bombs };
     s.conn.send(Object.assign({ host: false }, start));
-    s.onMessage(Object.assign({ host: true }, start));
+    setTimeout(() => {
+      if (session === s) s.onMessage(Object.assign({ host: true }, start));
+    }, wait);
   }
 
   function end(s, message) {
@@ -67,6 +84,7 @@
       if (session !== s) return;
       clearTimeout(s.deadline);
       heard = Date.now();
+      conn.send({ t: 'hello', avatar: s.avatar }); // goes out before any round starts
       // A closed tab is not always reported, so both sides keep saying hello.
       s.pulse = setInterval(() => {
         if (Date.now() - heard > SILENCE_MS) return lost();
@@ -79,13 +97,19 @@
       heard = Date.now();
       try {
         if (msg.t === 'bye') return lost();
+        if (msg.t === 'probe') return s.host ? undefined : conn.send({ t: 'probed' });
+        if (msg.t === 'probed') {
+          if (!s.host || !s.trips) return undefined;
+          s.trips.push(performance.now() - s.probedAt);
+          return s.trips.length < 5 ? probe(s) : launch(s);
+        }
         if (msg.t === 'rematch') {
           if (!s.host) return s.onMessage({ t: 'rematch' });
           s.ready[1] = true;
           return s.ready[0] ? startRound(s) : s.onMessage({ t: 'rematch' });
         }
         // Only these may come from the other player; 'start' only from the host.
-        if (['snap', 'ev', 'attack', 'end'].includes(msg.t) || (msg.t === 'start' && !s.host)) s.onMessage(msg);
+        if (['hello', 'snap', 'ev', 'attack', 'done'].includes(msg.t) || (msg.t === 'start' && !s.host)) s.onMessage(msg);
       } catch (err) {
         console.error(err);
       }
@@ -137,7 +161,7 @@
     /* Load the library and get ready; send({t:'create'|'join'}) then opens the room. */
     async connect(onMessage) {
       this.close();
-      const s = { onMessage, peer: null, conn: null, host: false, bombs: true, ready: [false, false] };
+      const s = { onMessage, peer: null, conn: null, host: false, bombs: true, avatar: '', ready: [false, false] };
       session = s;
       await loadLibrary();
     },
@@ -145,6 +169,7 @@
     send(msg) {
       const s = session;
       if (!s || !root.Peer) return;
+      if (msg.t === 'create' || msg.t === 'join') s.avatar = msg.avatar;
       if (msg.t === 'create') {
         s.bombs = msg.bombs !== false;
         create(s);
