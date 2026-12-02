@@ -83,6 +83,19 @@
     return { result: Math.sign(a.sent - b.sent || b.height - a.height), reason: 'time' };
   }
 
+  /* Finishing order of any number of players, best first, as indexes into the list
+   * of { ko, sent, height } reports. Whoever topped out latest places higher; if
+   * nobody topped out, most lines sent, then the lower stack. */
+  function placements(reports) {
+    const lasted = (r) => (r.ko === null ? Infinity : r.ko);
+    return reports.map((r, i) => i).sort((i, j) => {
+      const a = reports[i], b = reports[j];
+      if (lasted(a) !== lasted(b)) return lasted(a) > lasted(b) ? -1 : 1;
+      if (a.ko !== null) return i - j;
+      return (b.sent - a.sent) || (a.height - b.height) || (i - j);
+    });
+  }
+
   function mulberry32(seed) {
     let a = seed >>> 0;
     return function () {
@@ -479,7 +492,7 @@
 
   const api = {
     W, H, VIS, TOP, ROT, TYPES, Game,
-    collides, tryRotate, tspinType, resolvePlacement, attackFor, comboBonus, emptyGrid, gravityFor, verdict,
+    collides, tryRotate, tspinType, resolvePlacement, attackFor, comboBonus, emptyGrid, gravityFor, verdict, placements,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;

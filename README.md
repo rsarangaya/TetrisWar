@@ -26,6 +26,14 @@ Both players open the game page. One picks VS, then Online, then Create room, an
 
 The two browsers connect directly (WebRTC). The free public [PeerJS](https://peerjs.com) service introduces them, and the PeerJS library loads from jsDelivr when you first go online. Some strict school or work networks block this kind of connection. Each player can see the other's IP address and matches trust each player's own computer, so play with people you know.
 
+## 1v1v1
+
+VS, then 1v1v1: you against two CPU rivals (the two closest to your rank). Every attack is sent to both rivals, but each only receives half of it (rounded up), and each CPU attacks the other two as well. Last one standing wins; if time runs out, most lines sent then the lowest stack decides. If you are knocked out, the others play on at triple speed to settle the places. Boosts are not used here.
+
+## Online 1v1v1
+
+On the Online screen, choose Create 1v1v1 room and send the code to two friends. The match starts when both have joined. Attacks are halved the same way. Everyone plays on their own computer and the room creator relays between the other two, so if anyone leaves, the match ends for everybody.
+
 ## Avatars
 
 On the Online screen, pick how you look to your rival: Classic, Scottish Fold, Orange Tabby, British Shorthair or White Siamese.

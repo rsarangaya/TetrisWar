@@ -14,6 +14,7 @@
   const VS_STEP_MS = 20000; // VS speeds up one level this often
   const VS_HEAD_START = 3; // VS runs this many speed levels ahead of Classic
   const BOT_HEAD_START = 1.3; // and its CPU rivals start this much quicker
+  const TRIPLE_SHARE = 0.5; // 1v1v1: the part of an attack each rival receives (rounded up)
   const LINES_PER_LEVEL = 10;
   const RANKS = [
     'Newbie', 'Novice', 'Rookie', 'Trainee', 'Hobbyist', 'Practitioner', 'Contender', 'Achiever',
@@ -66,6 +67,9 @@
     solo: spot('me', '#35c8ff', 630, 176, 34, [630, 36, 340], [450, 176, 136, 26], [998, 176, 116, 24]),
     // Two humans get equal boards.
     p1: spot('me', '#35c8ff', 178, 176, 34, [178, 36, 340], [24, 176, 120, 24], [552, 176, 104, 22]),
+    // 1v1v1: you in the middle (the solo spot), a CPU on each side.
+    triA: spot('foe', '#ff5c8a', 130, 280, 24, [130, 168, 240], null, null),
+    triB: spot('foe2', '#ffb35c', 1230, 280, 24, [1230, 168, 240], null, null),
     p2: spot('foe', '#ff5c8a', 1098, 176, 34, [1098, 36, 340], [944, 176, 120, 24], [1472, 176, 104, 22]),
   };
 
@@ -99,14 +103,33 @@
     const m = {
       mode, kind, mine: null, theirs: null, time: 0, countdown: 3200, lastCount: 4, over: null, endFor: 0,
       score: 0, level: 1, boosts: new Set(), rushLeft: 15, rushShown: false, lastTick: 0,
-      netAcc: 0, lastSnap: '', menuOpen: false, foe: null,
+      netAcc: 0, lastSnap: '', menuOpen: false, foe: null, triple: !!opts.triple && (kind === 'cpu' || kind === 'online') && mode === 'battle',
+      slot: Math.min(2, Math.max(0, Math.floor(Number(opts.slot) || 0))),
       cx: kind === 'cpu' ? 900 : 800,
     };
-    const meView = mode !== 'battle' ? LAYOUT.solo : kind === 'cpu' ? LAYOUT.me : LAYOUT.p1;
+    const meView = mode !== 'battle' || m.triple ? LAYOUT.solo : kind === 'cpu' ? LAYOUT.me : LAYOUT.p1;
     const meChar = kind === 'local' ? PLAYER_ONE : kind === 'online' ? wearing(Characters.YOU, save.avatar) : Characters.YOU;
     m.me = makeSide(meView, makeGame(start), meChar, { human: true });
 
-    if (mode === 'battle' && kind === 'cpu') {
+    if (m.triple && kind === 'online') {
+      // The other two players, in slot order: left board, then right board.
+      m.me.slot = m.slot;
+      m.reports = [null, null, null];
+      m.foes = [0, 1, 2].filter((slot) => slot !== m.slot).map((slot, i) => makeSide(
+        i ? LAYOUT.triB : LAYOUT.triA, makeGame(start),
+        wearing(Object.assign({}, RIVAL, { name: `PLAYER ${slot + 1}` }), (opts.avatars || [])[slot]),
+        { remote: true, slot },
+      ));
+      m.foe = m.foes[0];
+    } else if (m.triple) {
+      // The two rivals closest to your rank. Boosts are not used in this mode.
+      const rivals = Characters.ROSTER.slice()
+        .sort((a, b) => Math.abs(a.rank - save.rank) - Math.abs(b.rank - save.rank)).slice(0, 2);
+      m.foes = rivals.map((c, i) => makeSide(i ? LAYOUT.triB : LAYOUT.triA, makeGame(0), c, {
+        bot: new AI.Bot(Object.assign({}, c.style, { pps: c.style.pps * BOT_HEAD_START })),
+      }));
+      m.foe = m.foes[0];
+    } else if (mode === 'battle' && kind === 'cpu') {
       const foe = Characters.ROSTER.find((c) => c.id === save.foe) || Characters.ROSTER[0];
       // The bot gets its own copy of the style because its speed rises during the match.
       m.foe = makeSide(LAYOUT.foe, makeGame(0), foe, { bot: new AI.Bot(Object.assign({}, foe.style, { pps: foe.style.pps * BOT_HEAD_START })) });
@@ -123,6 +146,8 @@
       m.foe = makeSide(LAYOUT.p2, makeGame(start), online ? wearing(RIVAL, rivalAvatar) : PLAYER_TWO, { human: !online, remote: online });
     }
 
+    m.foes = m.foes || (m.foe ? [m.foe] : []);
+    m.sides = [m.me, ...m.foes];
     const sides = kind === 'local' ? [[m.me, KEYS_P1], [m.foe, KEYS_P2]] : [[m.me, KEYS_SOLO]];
     m.ctrls = sides.map(([side, map]) => ({ side, map, left: false, right: false, down: false, das: { dir: 0, t: 0, acc: 0 } }));
     return m;
@@ -151,7 +176,7 @@
 
   function handleEvents(side) {
     const mine = side.human;
-    const other = side === match.me ? match.foe : match.me;
+    const other = match.sides.find((s) => s !== side && !s.down);
     const view = side.view;
     const events = side.remote ? side.inbox.splice(0) : side.game.drainEvents();
     if (match.kind === 'online' && !side.remote) {
@@ -295,15 +320,18 @@
       const twin = isMe && match.boosts.has('twin');
       FX.text(cx, cy + 108 * scale, `+${sent}`, { size: (34 + sent * 3) * scale, color: '#fff', glow: isMe ? '#00c8ff' : '#ff2d6a' });
       if (match.kind === 'online') Net.send({ t: 'attack', n: sent });
-      launchAttack(side, other, sent, twin);
+      // Every rival still in the match gets the full amount.
+      for (const target of match.sides) if (target !== side && !target.down) launchAttack(side, target, sent, twin);
     }
   }
 
-  function launchAttack(from, to, n, twin) {
+  function launchAttack(from, to, sentLines, twin) {
     const m = match;
+    // In 1v1v1 an attack is split between the two rivals, so each takes about half.
+    const n = m.triple ? Math.max(1, Math.ceil(sentLines * TRIPLE_SHARE)) : sentLines;
     const target = [to.view.x - 15, to.view.y + to.view.cell * 17];
-    FX.comet(boardCenter(from.view), target, from === m.me ? '#4fe3ff' : '#ff5c8a', Math.min(n, 10), () => {
-      if (m !== match || m.over) return;
+    FX.comet(boardCenter(from.view), target, from === m.me ? '#4fe3ff' : from.view.color, Math.min(n, 10), () => {
+      if (m !== match || m.over || to.down) return;
       // A remote board receives its garbage on its own computer.
       if (!to.remote) to.game.queueGarbage(n, { twin });
       FX.shake(to.view.key, 3 + n);
@@ -334,7 +362,7 @@
     const level = Math.min(MATCH_MS / VS_STEP_MS, 1 + Math.floor(m.time / VS_STEP_MS));
     if (level === m.level) return;
     m.level = level;
-    for (const side of [m.me, m.foe]) {
+    for (const side of m.sides) {
       if (side.bot) side.bot.style.pps = side.char.style.pps * (BOT_HEAD_START + 0.1 * (level - 1));
       else if (!side.remote) side.game.opts.gravity = Engine.gravityFor(level + VS_HEAD_START);
     }
@@ -352,11 +380,15 @@
     FX.ring(cx, cy, '#fff', 340, 22);
     Backdrop.pulse = 1;
     setMood(side, 'hurt', 2000);
-    if (!other) return finish('topout');
+    if (!match.foe) return finish('topout');
     side.down = true;
-    setMood(other, 'happy', 2000);
+    side.outAt = match.time;
+    const rest = match.sides.filter((s) => !s.down);
+    for (const s of rest) setMood(s, 'happy', 2000);
     FX.text(cx, cy, 'K.O.!', { size: 130 * (side.view.cell / 36), color: '#fff', glow: '#ff1744', max: 2 });
-    if (match.kind !== 'online') {
+    if (match.triple && match.kind !== 'online') {
+      if (rest.length <= 1) finish('ko');
+    } else if (match.kind !== 'online') {
       other.kos++;
       finish('ko');
     } else if (!side.remote) {
@@ -370,6 +402,7 @@
     const m = match;
     if (m.mine) return;
     m.mine = { ko, sent: m.me.sent, height: m.me.game.height(), stats: m.me.stats };
+    if (m.triple) m.reports[m.me.slot] = m.mine;
     Net.send(Object.assign({ t: 'done' }, m.mine));
     judge();
   }
@@ -377,6 +410,7 @@
   /* Both computers run this on the same two reports, so neither one is referee. */
   function judge() {
     const m = match;
+    if (m.triple) return judge3();
     if (!m.mine || !m.theirs || m.over) return;
     const { result, reason } = Engine.verdict(m.mine, m.theirs);
     for (const [side, own, won] of [[m.me, m.mine, result > 0], [m.foe, m.theirs, result < 0]]) {
@@ -387,6 +421,31 @@
     finish(reason, result);
   }
 
+  /* Three players: wait for all three reports, then rank them the same way everywhere. */
+  function judge3() {
+    const m = match;
+    if (m.over || m.reports.some((r) => !r)) return;
+    const slots = Engine.placements(m.reports);
+    const side = (slot) => m.sides.find((s) => s.slot === slot);
+    for (const slot of slots) {
+      side(slot).sent = m.reports[slot].sent;
+      Object.assign(side(slot).stats, m.reports[slot].stats);
+    }
+    m.order = slots.map(side);
+    const place = m.order.indexOf(m.me);
+    const out = m.reports.filter((r) => r.ko !== null).length;
+    finish(out >= 2 ? 'ko' : 'time', place === 0 ? 1 : place === 2 ? -1 : 0);
+  }
+
+  /* How long my board plays: to the full time, or until the match is settled. */
+  function playLimit(m) {
+    if (m.triple) {
+      const kos = m.reports.filter((r, slot) => r && slot !== m.me.slot && r.ko !== null).map((r) => r.ko);
+      return kos.length >= 2 ? Math.min(MATCH_MS, Math.max(...kos)) : MATCH_MS;
+    }
+    return m.theirs && m.theirs.ko !== null ? Math.min(MATCH_MS, m.theirs.ko) : MATCH_MS;
+  }
+
   function readReport(msg) {
     const num = (v) => Math.max(0, Number(v) || 0);
     const stats = {};
@@ -395,7 +454,20 @@
   }
 
   /* ---------- end of match ---------- */
+  /* Best first: players still standing (most lines sent, then lowest stack), then
+   * the knocked-out ones, latest first. */
+  function standings() {
+    const by = (a, b) => b.sent - a.sent || a.game.height() - b.game.height();
+    const alive = match.sides.filter((s) => !s.down).sort(by);
+    const out = match.sides.filter((s) => s.down).sort((a, b) => b.outAt - a.outAt);
+    return [...alive, ...out];
+  }
+
   function decide() {
+    if (match.triple) {
+      const place = standings().indexOf(match.me);
+      return place === 0 ? 1 : place === 2 ? -1 : 0;
+    }
     const { me, foe } = match;
     // Most KOs, then most lines sent, then the lower stack.
     const order = [me.kos - foe.kos, me.sent - foe.sent, foe.game.height() - me.game.height()];
@@ -407,8 +479,8 @@
     const notes = [];
     if (result > 0) {
       save.wins++;
-      const foe = Characters.ROSTER.find((c) => c.id === match.foe.char.id);
-      save.stars += foe.rank > save.rank ? 2 : 1;
+      const top = Math.max(...match.foes.map((f) => Characters.ROSTER.find((c) => c.id === f.char.id).rank));
+      save.stars += top > save.rank ? 2 : 1;
     } else if (result < 0) {
       save.losses++;
       save.stars -= 1;
@@ -445,11 +517,16 @@
         m.over.coins = coins;
         m.over.notes = awardStars(result);
       }
-      setMood(m.me, result > 0 ? 'happy' : result < 0 ? 'hurt' : 'idle', 1e9);
-      setMood(m.foe, result < 0 ? 'happy' : result > 0 ? 'hurt' : 'idle', 1e9);
+      if (m.triple) {
+        m.over.order = m.order || standings();
+        m.over.order.forEach((s, i) => setMood(s, i === 0 ? 'happy' : i === 2 ? 'hurt' : 'idle', 1e9));
+      } else {
+        setMood(m.me, result > 0 ? 'happy' : result < 0 ? 'hurt' : 'idle', 1e9);
+        setMood(m.foe, result < 0 ? 'happy' : result > 0 ? 'hurt' : 'idle', 1e9);
+      }
       const win = m.kind === 'local' ? (result > 0 ? 'P1 WINS!' : 'P2 WINS!')
-        : result > 0 ? 'YOU WIN!' : m.kind === 'online' ? LOSS_TAUNT : 'YOU LOSE';
-      FX.banner(result === 0 ? 'DRAW' : win, result > 0 ? '#ffe14d' : result < 0 ? '#ff4d6d' : '#9ffcff', 2.2,
+        : result > 0 ? 'YOU WIN!' : m.triple && result === 0 ? '2ND PLACE' : m.kind === 'online' ? LOSS_TAUNT : 'YOU LOSE';
+      FX.banner(result === 0 && !m.triple ? 'DRAW' : win, result > 0 ? '#ffe14d' : result < 0 ? '#ff4d6d' : '#9ffcff', 2.2,
         reason === 'ko' ? 'K.O.' : "TIME'S UP");
       Sound.play(result < 0 && m.kind !== 'local' ? 'lose' : 'win');
     } else {
@@ -493,7 +570,7 @@
         Sound.play('go');
         Sound.startMusic();
         m.me.game.start();
-        if (m.foe && !m.foe.remote) m.foe.game.start();
+        for (const f of m.foes) if (!f.remote) f.game.start();
         // Keys held through the countdown take effect on the first frame.
         for (const c of m.ctrls) {
           if (c.das.dir) c.das.t = save.das;
@@ -509,14 +586,15 @@
     }
     if (state !== 'play') return;
 
+    // Once you are out, the other two play on at triple speed.
+    if (m.triple && m.kind === 'cpu' && m.me.down) dt *= 3;
     m.time += dt;
     for (const c of m.ctrls) repeatKeys(c, dt);
 
-    for (const side of [m.me, m.foe]) {
-      if (!side) continue;
+    for (const side of m.sides) {
       if (side.remote) {
         for (const item of side.game.pending) item.age += dt;
-      } else if (!m.mine) {
+      } else if (!m.mine && !side.down) {
         if (side.bot) side.bot.update(side.game, dt);
         side.game.tick(dt);
       }
@@ -551,8 +629,7 @@
         if (left <= 0) finish('time');
       } else {
         // Play to the full time, or only as long as a knocked-out rival lasted.
-        const limit = m.theirs && m.theirs.ko !== null ? Math.min(MATCH_MS, m.theirs.ko) : MATCH_MS;
-        if (m.time >= limit) report(null);
+        if (m.time >= playLimit(m)) report(null);
       }
     }
     if (m.over) state = 'over';
@@ -630,6 +707,42 @@
     });
   }
 
+  function drawTriple() {
+    const m = match, { me } = m;
+    nameplate(me, `Rank ${save.rank} · ${rankName(save.rank)}`);
+    for (const f of m.foes) nameplate(f, f.char.rank ? `Rank ${f.char.rank}` : 'Online');
+    for (const side of m.sides) {
+      side.view.grey = side.down ? 1 : 0;
+      Render.board(g, side.game, side.view, clock);
+    }
+    drawHold(me);
+    drawQueue(me, 5);
+
+    const left = MATCH_MS - m.time;
+    const hurry = left <= 30000;
+    const beat = hurry && left > 0 ? 1 + Math.max(0, (left % 1000) / 1000 - 0.8) * 0.8 : 1;
+    panel(g, 450, 36, 136, 112, hurry ? '#ff4d6d' : '#6f5cff');
+    label(g, 'TIME', 518, 58, 16);
+    label(g, fmt(Math.ceil(left / 1000) * 1000), 518, 103, 48 * beat, hurry ? '#ff7089' : '#fff');
+    label(g, `SPEED ${m.level} / ${MATCH_MS / VS_STEP_MS}`, 518, 137, 14, '#7dffb0');
+
+    panel(g, 450, 320, 136, 96, me.view.color);
+    label(g, 'LINES SENT', 518, 342, 15);
+    label(g, String(me.sent), 518, 390, 48, me.view.color);
+    for (const f of m.foes) {
+      const [x] = f.view.plate;
+      panel(g, x, 790, 240, 74, f.view.color);
+      label(g, 'LINES SENT', x + 120, 810, 15);
+      label(g, String(f.sent), x + 120, 848, 40, f.view.color);
+    }
+    for (const side of m.sides) {
+      if (!side.down) continue;
+      const [cx, cy] = boardCenter(side.view);
+      label(g, 'OUT', cx, cy, side === me ? 84 : 60, '#ff6f8a');
+    }
+    if (me.down && !m.over) label(g, m.kind === 'cpu' ? 'FAST FORWARD ▶▶' : 'SPECTATING', 800, 120, 26, '#ffe14d');
+  }
+
   function drawSolo() {
     const m = match, side = m.me, game = side.game;
     side.view.grey = 0;
@@ -680,7 +793,7 @@
     const [sx, sy] = FX.offset('screen');
     g.save();
     g.translate(sx, sy);
-    if (match.mode === 'battle') drawBattle();
+    if (match.mode === 'battle') (match.triple ? drawTriple : drawBattle)();
     else drawSolo();
     FX.draw(g);
     g.restore();
@@ -828,22 +941,34 @@
 
   /* ---------- online ---------- */
   let wantRematch = false;
+  let roomCode = '';
 
   function onNetMessage(msg) {
     if (msg.t === 'hello') {
       rivalAvatar = Characters.avatarId(msg.avatar);
       return;
     }
-    if (msg.t === 'room') return showWaiting(String(msg.code).replace(/[^A-Z]/g, ''));
+    if (msg.t === 'room') {
+      roomCode = String(msg.code).replace(/[^A-Z]/g, '');
+      return showWaiting(roomCode);
+    }
+    if (msg.t === 'lobby') {
+      if (!match) showWaiting(roomCode, Number(msg.have) || 1, Number(msg.need) || 2);
+      return;
+    }
     if (msg.t === 'error') return showLobby(msg.msg); // always one of our own strings
     if (msg.t === 'start') {
       wantRematch = false;
-      return startMatch('battle', { kind: 'online', seed: Number(msg.seed) || 0, bombs: !!msg.bombs });
+      return startMatch('battle', {
+        kind: 'online', seed: Number(msg.seed) || 0, bombs: !!msg.bombs,
+        triple: msg.players === 3, slot: msg.slot,
+        avatars: Array.isArray(msg.avatars) ? msg.avatars.slice(0, 3).map(String) : [],
+      });
     }
     if (msg.t === 'left') {
       Sound.stopMusic();
       FX.reset();
-      return showLobby('Your rival left the match');
+      return showLobby(match && match.triple ? 'A player left the match' : 'Your rival left the match');
     }
     if (!match || match.kind !== 'online') return;
     if (msg.t === 'rematch') {
@@ -853,7 +978,7 @@
       return;
     }
     if (match.over) return;
-    const foe = match.foe;
+    const foe = (match.triple && match.foes.find((f) => f.slot === Number(msg.from))) || match.foe;
     if (msg.t === 'snap') {
       Net.unpack(foe.game, msg.s);
     } else if (msg.t === 'ev' && Array.isArray(msg.list)) {
@@ -862,11 +987,13 @@
       const n = Math.min(40, Math.max(0, Math.floor(Number(msg.n) || 0)));
       if (n) {
         foe.sent += n;
-        launchAttack(foe, match.me, n, false);
+        // It lands on every other player; only my own board takes real garbage.
+        for (const target of match.sides) if (target !== foe && !target.down) launchAttack(foe, target, n, false);
       }
     } else if (msg.t === 'done') {
       handleEvents(foe); // show their K.O. before any result
-      match.theirs = readReport(msg);
+      if (match.triple) match.reports[foe.slot] = readReport(msg);
+      else match.theirs = readReport(msg);
       judge();
       if (match.over) {
         match.menuOpen = false;
@@ -881,6 +1008,7 @@
     if (note) note.textContent = 'Connecting…';
     try {
       rivalAvatar = 'ace';
+      roomCode = message.code ? String(message.code).toUpperCase() : '';
       await Net.connect(onNetMessage);
       Net.send(Object.assign({ avatar: save.avatar }, message));
     } catch (err) {
@@ -903,8 +1031,11 @@
         </button>`).join('')}
       </div>
       <div class="sheet center">
-        <p>One player creates a room, the other types its code.</p>
-        <button class="go" data-act="create">Create room</button>
+        <p>One player creates a room, the others type its code. A 1v1v1 room starts once two friends have joined.</p>
+        <div class="row">
+          <button class="go" data-act="create">Create 1v1 room</button>
+          <button class="go" data-act="create3">Create 1v1v1 room</button>
+        </div>
         <div class="row">
           <input class="code" maxlength="4" placeholder="CODE" aria-label="Room code" autocomplete="off" spellcheck="false">
           <button data-act="join">Join</button>
@@ -932,14 +1063,15 @@
     on('.code', (el, ev) => ev.key === 'Enter' && join(), 'keydown');
     on('[data-act="join"]', join);
     on('[data-act="create"]', () => online({ t: 'create', bombs: save.bombs }));
+    on('[data-act="create3"]', () => online({ t: 'create', bombs: save.bombs, triple: true }));
     on('[data-act="back"]', showVersus);
   }
 
-  function showWaiting(code) {
+  function showWaiting(code, have = 1, need = 2) {
     show(`
       <h2>Room code</h2>
       <p class="roomcode">${code}</p>
-      <p class="sub">Waiting for your rival to join…</p>
+      <p class="sub">${need > 2 || have > 1 ? `Players ${have} / ${need}. Waiting for the rest…` : 'Waiting for your rival to join…'}</p>
       <div class="row"><button data-act="back">Cancel</button></div>`);
     on('[data-act="back"]', () => showLobby());
   }
@@ -1019,13 +1151,15 @@
       </div>
       <div class="modes">
         <button class="big hot" data-go="cpu"><b>VS CPU</b><i>Rank up against six rivals</i></button>
+        <button class="big hot" data-go="triple"><b>1v1v1</b><i>You against two CPUs. Attacks hit both, halved</i></button>
         <button class="big hot" data-go="local"><b>2 PLAYERS</b><i>Share one keyboard</i></button>
-        <button class="big hot" data-go="online"><b>ONLINE</b><i>Battle a friend with a room code</i></button>
+        <button class="big hot" data-go="online"><b>ONLINE</b><i>Battle friends: 1v1 or 1v1v1</i></button>
       </div>
       <div class="row"><button data-act="back">Back</button></div>`);
     on('[data-go]', (el) => {
       const go = el.dataset.go;
       if (go === 'cpu') showSelect();
+      else if (go === 'triple') startMatch('battle', { kind: 'cpu', triple: true });
       else if (go === 'local') startMatch('battle', { kind: 'local' });
       else showLobby();
     });
@@ -1081,6 +1215,7 @@
         <p><b>Classic:</b> play as long as you can. Every 10 lines the pieces fall faster.</p>
         <p><b>VS</b> starts much faster than Classic and speeds up every 20 seconds.</p>
         <p><b>Win a VS match</b> by knocking out your rival. If both survive 2:00, the most lines sent wins, then the lower stack.</p>
+        <p><b>1v1v1:</b> you against two CPUs, or two friends online. Every attack is sent to both rivals, but each one only gets half of it (rounded up). Last one standing wins. If you get knocked out, the others play on at triple speed to settle the places.</p>
         <p><b>Bombs:</b> garbage rows can't be filled. Land a piece directly on a bomb to blow its row up. Stacked bombs chain and send extra lines.</p>
         <p><b>Attack:</b> your attacks cancel the meter beside your board first. Whatever is left in it rises after your next drop.</p>
         <table>
@@ -1155,7 +1290,7 @@
         <button data-act="quit">Quit to menu</button>
       </div>`);
     on('[data-act="resume"]', togglePause);
-    on('[data-act="restart"]', () => startMatch(match.mode, { kind: match.kind }));
+    on('[data-act="restart"]', () => startMatch(match.mode, { kind: match.kind, triple: match.triple }));
     on('[data-act="settings"]', () => showSettings(showPause));
     on('[data-act="quit"]', showMenu);
   }
@@ -1164,13 +1299,28 @@
     const m = match, o = m.over, s = m.me.stats;
     let head, body;
     if (m.mode === 'battle') {
-      head = o.result === 0 ? 'Draw' : m.kind === 'local' ? `Player ${o.result > 0 ? 1 : 2} wins!`
+      head = m.triple ? ['Victory!', '2nd place', m.kind === 'online' ? LOSS_TAUNT : 'Defeat'][o.order.indexOf(m.me)] : o.result === 0 ? 'Draw' : m.kind === 'local' ? `Player ${o.result > 0 ? 1 : 2} wins!`
         : o.result > 0 ? 'Victory!' : m.kind === 'online' ? LOSS_TAUNT : 'Defeat';
-      const f = m.foe.stats;
+      const f = m.foe ? m.foe.stats : null;
       const row = (name, a, b) => `<tr><td>${a}</td><th>${name}</th><td>${b}</td></tr>`;
+      const place = (s) => ['1st', '2nd', '3rd'][o.order.indexOf(s)];
+      const faces = m.kind !== 'cpu' ? '' : `<div class="row">${m.foes.map((c) => `<canvas width="130" height="120" data-char="${c.char.id}"
+        data-mood="${(m.triple ? o.order[0] !== c : o.result > 0) ? 'hurt' : 'happy'}"></canvas>`).join('')}</div>`;
+      const triple = () => {
+        const cols = (f) => m.sides.map((s) => `<td>${f(s)}</td>`).join('');
+        const line = (name, f) => `<tr><th>${name}</th>${cols(f)}</tr>`;
+        return `<table class="vs"><tr><th></th>${m.sides.map((s) => `<th>${s.char.name}</th>`).join('')}</tr>
+          ${line('Place', place)}
+          ${line('Lines sent', (s) => s.sent)}
+          ${line('Tetrises', (s) => s.stats.tetris)}
+          ${line('T-Spins', (s) => s.stats.tspin)}
+          ${line('Max combo', (s) => s.stats.maxCombo)}
+          ${line('Bombs blown', (s) => s.stats.bombs)}
+        </table>`;
+      };
       body = `
-        ${m.kind === 'cpu' ? `<canvas width="130" height="120" data-char="${m.foe.char.id}" data-mood="${o.result > 0 ? 'hurt' : 'happy'}"></canvas>` : ''}
-        <table class="vs">
+        ${faces}
+        ${m.triple ? triple() : `<table class="vs">
           <tr><th>${m.me.char.name}</th><th></th><th>${m.foe.char.name}</th></tr>
           ${row('K.O.', m.me.kos, m.foe.kos)}
           ${row('Lines sent', m.me.sent, m.foe.sent)}
@@ -1178,7 +1328,7 @@
           ${row('T-Spins', s.tspin, f.tspin)}
           ${row('Max combo', s.maxCombo, f.maxCombo)}
           ${row('Bombs blown', s.bombs, f.bombs)}
-        </table>
+        </table>`}
         ${m.kind === 'cpu' ? `<p>+${o.coins} coins · Rank ${save.rank} ${rankName(save.rank)} <span class="stars">${stars(save.stars)}</span></p>` : ''}`;
     } else {
       head = `${m.score}`;
@@ -1189,7 +1339,7 @@
       <div class="sheet center">${o.notes.map((n) => `<p class="note">${n}</p>`).join('')}${body}</div>
       <div class="row">
         <button data-act="menu">Menu</button>
-        ${m.mode === 'battle' && m.kind === 'cpu' ? '<button data-act="select">Change rival</button>' : ''}
+        ${m.mode === 'battle' && m.kind === 'cpu' && !m.triple ? '<button data-act="select">Change rival</button>' : ''}
         <button class="go" data-act="again">${m.mode === 'battle' ? 'Rematch' : 'Again'}</button>
       </div>`);
     portraits();
@@ -1200,7 +1350,7 @@
       showSelect();
     });
     on('[data-act="again"]', (el) => {
-      if (m.kind !== 'online') return startMatch(m.mode, { kind: m.kind });
+      if (m.kind !== 'online') return startMatch(m.mode, { kind: m.kind, triple: m.triple });
       el.disabled = true;
       el.textContent = 'Waiting for rival…';
       Net.send({ t: 'rematch' });

@@ -42,6 +42,13 @@ test('VS verdict is the same whichever side asks', () => {
   }
 });
 
+test('three-player placements', () => {
+  const r = (ko, sent = 0, height = 0) => ({ ko, sent, height });
+  assert.deepStrictEqual(E.placements([r(30000), r(null), r(50000)]), [1, 2, 0]);
+  assert.deepStrictEqual(E.placements([r(null, 2, 5), r(null, 9, 8), r(null, 2, 3)]), [1, 2, 0]);
+  assert.deepStrictEqual(E.placements([r(40000), r(null, 5), r(null, 5)]), [1, 2, 0]);
+});
+
 test('attack table', () => {
   assert.deepStrictEqual([1, 2, 3, 4].map((n) => E.attackFor(n, null, false)), [0, 1, 2, 4]);
   assert.strictEqual(E.attackFor(4, null, true), 6);
